@@ -1,5 +1,4 @@
 # kokos-wochenplan
-# Mein Wochenplan (`kokos-wochenplan`)
 
 Ein datenschutzfreundlicher, offlinefähiger Wochen- und Lernplaner als schlanke Web-App (**Single-File HTML/CSS/JS + PWA**) ohne externe Abhängigkeiten oder Tracking.  
 Alle Planungsdaten bleiben ausschließlich lokal im Browser des jeweiligen Endgeräts (`localStorage`). Die Auslieferung erfolgt abgeschottet über ein separates **Tailscale-VPN** auf einer eigenen **Debian-13-VM**.
