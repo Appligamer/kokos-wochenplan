@@ -1,0 +1,726 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Sperrt Netzwerkverbindungen: Die Seite kann nichts ins Internet schicken und lädt nur ihre eigenen
+     App-Dateien (Icon, Manifest, Service Worker) vom selben Server. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src 'none'; form-action 'none'">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Wochenplan">
+<meta name="theme-color" content="#2f6f5e">
+<title>Mein Wochenplan</title>
+<style>
+:root{
+  --bg:#f6f4ef; --card:#fff; --ink:#24292f; --muted:#6b7280; --line:#e5e1d8;
+  --accent:#2f6f5e; --accent-soft:#e3f0ea; --today:#e0b84c;
+  --free:#eef3fb; --catch:#f6eefa; --private:#fdf2f8; --private-line:#f5c6dd;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:1240px;margin:0 auto;padding:20px 16px 48px}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:#fff;border-radius:10px;padding:6px 12px}
+button:hover{border-color:#c9c2b3}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+header.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+h1{font-size:1.6rem;margin:0}
+.nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.views{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff}
+.views button{border:none;border-radius:0;padding:6px 14px}
+.views button + button{border-left:1px solid var(--line)}
+.views button.on{background:var(--ink);color:#fff}
+.weeknav{display:flex;gap:6px;align-items:center}
+#weeklabel{font-weight:600;padding:0 6px;min-width:10ch;text-align:center}
+
+details.tips{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 14px;margin-bottom:16px;font-size:.93rem}
+details.tips summary{cursor:pointer;font-weight:600;color:var(--accent)}
+details.tips ul{margin:8px 0 4px;padding-left:20px}
+details.tips li{margin:3px 0}
+
+.hero{display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:16px}
+@media (max-width:720px){.hero{grid-template-columns:1fr}}
+.next{background:var(--accent);color:#fff;border-radius:16px;padding:16px 20px}
+.next .label{opacity:.85;font-size:.8rem;text-transform:uppercase;letter-spacing:.06em}
+.next .big{font-size:1.35rem;font-weight:650;margin:4px 0 8px;word-wrap:break-word}
+.next .sub{opacity:.9;font-size:.92rem;margin-bottom:10px}
+.next button{background:#fff;color:var(--accent);border:none;font-weight:650}
+.donebox{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 20px}
+.donebox .num{font-size:2.2rem;font-weight:750;color:var(--accent);line-height:1}
+.donebox .txt{color:var(--muted);font-size:.92rem;margin-top:4px}
+.checks{display:flex;flex-wrap:wrap;gap:4px;margin-top:10px}
+.checks span{width:20px;height:20px;border-radius:50%;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:700;display:grid;place-items:center}
+
+/* Woche / Tag */
+.days{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.days.single{grid-template-columns:minmax(0,640px);justify-content:center}
+.days.single .day{padding:16px;font-size:1.03rem}
+.day{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.day.frei{background:var(--free)}
+.day.aufhol{background:var(--catch)}
+.day.today{border-color:var(--today);box-shadow:inset 0 0 0 1px var(--today)}
+.dayhead{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
+.dayhead h3{margin:0;font-size:1.05rem}
+.dayhead .date{color:var(--muted);font-size:.88rem}
+.todaybadge{background:var(--today);color:#3b2f0b;font-size:.72rem;font-weight:700;border-radius:999px;padding:1px 8px;margin-left:6px;vertical-align:2px}
+.modes{display:flex;gap:4px}
+.modes button{flex:1;padding:3px 6px;font-size:.8rem;border-radius:8px;color:var(--muted);background:rgba(255,255,255,.7)}
+.modes button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.note{font-size:.86rem;color:var(--muted);margin:0}
+ul.tasks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.task{display:flex;align-items:flex-start;gap:8px;padding:7px 8px;border-radius:10px;background:#faf9f6;border:1px solid var(--line)}
+.task.privat{background:var(--private);border-color:var(--private-line)}
+.task.done{background:var(--accent-soft);border-color:transparent}
+.task.done .text{text-decoration:line-through;text-decoration-color:rgba(47,111,94,.55);color:#3d5c53}
+.task input[type=checkbox]{width:20px;height:20px;margin:1px 0 0;accent-color:var(--accent);flex:none;cursor:pointer}
+.task .body{flex:1;min-width:0}
+.task .text{overflow-wrap:anywhere;cursor:text}
+.task input.edit{width:100%;border:1px solid var(--accent);border-radius:7px;padding:3px 6px;background:#fff}
+.meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:3px;font-size:.74rem;color:var(--muted);align-items:center}
+.chip{padding:0 7px;border-radius:999px;color:#fff;font-weight:600}
+.acts{display:flex;gap:0;flex:none}
+.acts button{min-width:34px;min-height:34px;padding:0 6px;border:none;background:transparent;font-size:1.15rem;line-height:1;color:var(--muted);opacity:.8;border-radius:8px}
+.acts button:hover{opacity:1;color:var(--ink)}
+.hint{font-size:.82rem;color:#7a5f12;background:#fdf6e3;border-radius:8px;padding:5px 8px;margin:0}
+form.add{display:flex;flex-wrap:wrap;gap:4px;margin-top:auto;padding-top:4px}
+form.add input[type=text]{flex:1 1 100%;border:1px solid var(--line);border-radius:9px;padding:6px 9px;background:#fff}
+form.add select{flex:1 1 0;min-width:0;border:1px solid var(--line);border-radius:9px;padding:5px 4px;background:#fff;font-size:.88rem}
+form.add button{padding:5px 12px;background:var(--accent);border-color:var(--accent);color:#fff;font-weight:650}
+
+/* Monat */
+.month{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.mhead{font-size:.8rem;color:var(--muted);text-align:center;font-weight:600}
+.mday{min-height:100px;text-align:left;display:flex;flex-direction:column;align-items:stretch;gap:3px;padding:6px;border-radius:10px;background:#fff;overflow:hidden}
+.mday.frei{background:var(--free)}
+.mday.aufhol{background:var(--catch)}
+.mday.out{opacity:.45}
+.mday.today{border-color:var(--today);box-shadow:inset 0 0 0 1px var(--today)}
+.mnum{font-weight:650;font-size:.9rem;display:flex;justify-content:space-between;align-items:baseline;gap:4px}
+.mmode{font-size:.68rem;color:var(--muted);font-weight:500}
+.mt{display:flex;align-items:center;gap:4px;font-size:.74rem;line-height:1.25;min-width:0}
+.mt .dot{width:8px;height:8px;border-radius:50%;flex:none}
+.mt .mtx{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt.done .mtx{color:var(--accent)}
+.more{font-size:.7rem;color:var(--muted)}
+@media (max-width:640px){
+  .month{gap:3px}
+  .mday{min-height:62px;padding:4px;flex-direction:row;flex-wrap:wrap;align-content:flex-start}
+  .mnum{flex:1 1 100%}
+  .mmode,.mt .mtx,.more{display:none}
+  .mt.done .dot{outline:2px solid var(--accent);outline-offset:1px}
+}
+
+section.review{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 20px;margin-top:18px}
+section.review h2{margin:0;font-size:1.2rem}
+section.review .lead{color:var(--muted);margin:2px 0 12px;font-size:.93rem}
+.rgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.rgrid label{font-weight:600;font-size:.93rem;display:block;margin-bottom:4px}
+textarea{width:100%;min-height:80px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;resize:vertical;background:#fff}
+#carry{margin-top:12px}
+
+footer{margin-top:22px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;color:var(--muted);font-size:.86rem}
+footer .btns{display:flex;flex-wrap:wrap;gap:6px}
+#status{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);max-width:calc(100% - 32px);
+  background:var(--ink);color:#fff;border-radius:12px;padding:9px 14px;font-size:.92rem;
+  display:flex;align-items:center;gap:10px;box-shadow:0 4px 16px rgba(0,0,0,.18);
+  opacity:0;pointer-events:none;transition:opacity .3s;z-index:10}
+#status.show{opacity:1;pointer-events:auto}
+#status.err{background:#b42318;font-weight:600}
+#status button{background:#fff;color:var(--ink);border:none;font-weight:650;padding:4px 12px}
+
+@media print{
+  body{background:#fff;font-size:12px}
+  .nav button,.views,details.tips,.hero,form.add,.modes,.acts,#carry,footer,.hint{display:none!important}
+  .days{grid-template-columns:repeat(4,1fr);gap:6px}
+  .day,.mday,section.review{break-inside:avoid;box-shadow:none!important}
+  textarea{border:1px solid #ccc;min-height:60px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>Mein Wochenplan</h1>
+    <div class="nav">
+      <div class="views" role="group" aria-label="Ansicht">
+        <button data-view="tag">Tag</button>
+        <button data-view="woche">Woche</button>
+        <button data-view="monat">Monat</button>
+      </div>
+      <nav class="weeknav" aria-label="Zeitraum wählen">
+        <button id="prev">‹</button>
+        <span id="weeklabel"></span>
+        <button id="next">›</button>
+        <button id="thisweek">Heute</button>
+      </nav>
+    </div>
+  </header>
+
+  <details class="tips">
+    <summary>So klappt's am besten</summary>
+    <ul>
+      <li><b>Klein statt groß:</b> nicht „Latein aufholen“, sondern „Vokabeln Lektion 12, Seite 1“.</li>
+      <li><b>Nur die nächsten Tage planen.</b> Der Rest kommt später.</li>
+      <li><b>2–3 Schritte pro Tag reichen.</b> Lieber 20 Minuten, die klappen, als eine Stunde, die nicht klappt.</li>
+      <li><b>Freie Tage gehören zum Plan.</b> Der Aufholtag fängt auf, was liegen geblieben ist.</li>
+      <li><b>Privates gehört auch rein:</b> Training, Freunde, Musik … im Menü „Privat / Freizeit“ wählen. Geht auch an freien Tagen.</li>
+      <li><b>Passt nichts?</b> „Sonstiges“ wählen und selbst eintragen, was ansteht.</li>
+      <li><b>Liegen geblieben?</b> Mit dem Pfeil → auf den nächsten Tag schieben. Kein Drama.</li>
+      <li><b>Ansicht:</b> oben zwischen Tag, Woche und Monat umschalten. Im Monat auf einen Tag tippen, um ihn zu öffnen.</li>
+      <li><b>Vertippt?</b> Auf den Text tippen, um ihn zu ändern. Mit × löschen (lässt sich rückgängig machen).</li>
+    </ul>
+  </details>
+
+  <div class="hero">
+    <div class="next" id="nextbox"></div>
+    <div class="donebox" id="donebox"></div>
+  </div>
+
+  <div class="days" id="days"></div>
+  <div id="month" hidden></div>
+
+  <section class="review" id="review">
+    <h2>Wochenrückblick</h2>
+    <p class="lead">Kurz draufschauen, z. B. am Wochenende. Erst das Gute.</p>
+    <div class="rgrid">
+      <div><label for="r-good">Was hat geklappt?</label><textarea id="r-good" data-field="good"></textarea></div>
+      <div><label for="r-hard">Was war schwer?</label><textarea id="r-hard" data-field="hard"></textarea></div>
+      <div><label for="r-next">Was mache ich nächste Woche genauso – oder anders?</label><textarea id="r-next" data-field="next"></textarea></div>
+    </div>
+    <button id="carry" hidden></button>
+  </section>
+
+  <footer>
+    <div>
+      🔒 Alles bleibt nur auf diesem Gerät, in diesem Browser. Nichts wird ins Internet geschickt.<br>
+      Tipp: ab und zu „Sicherung speichern“ – wenn die Browserdaten gelöscht werden, ist der Plan sonst weg.
+    </div>
+    <div class="btns">
+      <button id="export">Sicherung speichern</button>
+      <button id="import">Sicherung laden</button>
+      <button id="print">Drucken</button>
+      <input type="file" id="importfile" accept=".json,application/json" hidden>
+    </div>
+  </footer>
+</div>
+<div id="status" role="status" aria-live="polite"></div>
+
+<script>
+(function(){
+'use strict';
+const KEY = 'wochenplan-v1';
+const VIEW_KEY = 'wochenplan-ansicht';
+const DAYS = ['Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag','Sonntag'];
+const SHORT = ['Mo','Di','Mi','Do','Fr','Sa','So'];
+
+/* Fächer: [Name, Farbe]. Fächer aus älteren Einträgen, die hier fehlen, bekommen automatisch eine Farbe. */
+const SUBJECTS = [
+  ['Altgriechisch','#92400e'], ['Chemie','#15803d'], ['Deutsch','#be123c'], ['Englisch','#7c3aed'],
+  ['Ethik/Religion','#6b21a8'], ['Französisch','#0e7490'], ['Geschichte','#9d174d'], ['GK','#c2410c'],
+  ['Latein','#b45309'], ['Mathe','#2563eb'], ['Physik','#4338ca'], ['Wirtschaft','#0f766e']
+];
+/* Private Aktivitäten (Sport, Freunde, Termine …): zählen nicht als Lernschritt */
+const PRIVATE = 'Privat';
+/* Sonstiges: alles, was weder Fach noch privat ist; zählt wie ein normaler Schritt */
+const OTHER = 'Sonstiges';
+const SUBJ_COLOR = Object.fromEntries(SUBJECTS); SUBJ_COLOR[PRIVATE] = '#db2777'; SUBJ_COLOR[OTHER] = '#6b7280';
+const CUSTOM_COLORS = ['#475569','#0369a1','#4d7c0f','#a21caf','#57534e','#1d4ed8'];
+const OLD_KEYS = {mathe:'Mathe', latein:'Latein', englisch:'Englisch', deutsch:'Deutsch', anderes:OTHER}; // ältere Version
+const PH_SCHOOL = 'Was genau? z. B. Vokabeln L. 12, S. 1';
+const PH_PRIVATE = 'Was hast du vor?';
+const PH_OTHER = 'Was steht an?';
+const isSchool = t => t.subject !== PRIVATE;
+function subjColor(name){
+  if (SUBJ_COLOR[name]) return SUBJ_COLOR[name];
+  let h = 0; for (const c of name) h = (h*31 + c.charCodeAt(0)) >>> 0;
+  return CUSTOM_COLORS[h % CUSTOM_COLORS.length];
+}
+const subjLabel = s => s === PRIVATE ? 'Privat' : s;
+const MINUTES = [0,10,15,20,30,45,60,90,120];
+const MODES = [['lernen','Lernen'],['frei','Frei'],['aufhol','Aufholtag']];
+const $ = s => document.querySelector(s);
+
+function el(tag, props, ...kids){
+  const e = document.createElement(tag);
+  if (props) for (const [k,v] of Object.entries(props)){
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k in e && typeof v !== 'string') e[k] = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids) if (k != null && k !== false) e.append(k);
+  return e;
+}
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+
+/* ---------- Datum ---------- */
+function mondayOf(d){ const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - (x.getDay()+6)%7); return x; }
+function addDays(d,n){ const x = new Date(d); x.setDate(x.getDate()+n); return x; }
+function isoWeek(d){
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay()||7));
+  const y = t.getUTCFullYear();
+  return {y, w: Math.ceil(((t - Date.UTC(y,0,1))/86400000 + 1)/7)};
+}
+const weekKey = m => { const {y,w} = isoWeek(m); return y + '-W' + String(w).padStart(2,'0'); };
+const fmt = d => d.toLocaleDateString('de-DE', {day:'numeric', month:'short'});
+const isoDate = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const dayIdx = d => (d.getDay()+6)%7;
+const sameMonth = (a,b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth();
+
+/* ---------- Daten ---------- */
+function newWeek(){
+  return { days: DAYS.map((_,i) => ({ mode: i===5 ? 'aufhol' : i===6 ? 'frei' : 'lernen', tasks: [] })),
+           review: {good:'', hard:'', next:''} };
+}
+function normalizeWeek(w){
+  const base = newWeek();
+  if (!w || !Array.isArray(w.days) || w.days.length !== 7) return null;
+  base.days = w.days.map((d,i) => ({
+    mode: MODES.some(m => m[0] === d.mode) ? d.mode : base.days[i].mode,
+    tasks: (Array.isArray(d.tasks) ? d.tasks : []).filter(t => t && typeof t.text === 'string').map(t => ({
+      id: String(t.id || uid()), text: t.text.slice(0,300),
+      subject: (typeof t.subject === 'string' && t.subject.trim()) ? (OLD_KEYS[t.subject] || t.subject.trim().slice(0,40)) : OTHER,
+      minutes: MINUTES.includes(+t.minutes) ? +t.minutes : 0, done: !!t.done
+    }))
+  }));
+  const r = w.review || {};
+  base.review = {good: String(r.good||''), hard: String(r.hard||''), next: String(r.next||'')};
+  return base;
+}
+function normalizeState(s){
+  if (!s || typeof s.weeks !== 'object' || s.weeks === null) return null;
+  const out = {version:1, weeks:{}};
+  for (const [k,w] of Object.entries(s.weeks)){
+    if (!/^\d{4}-W\d{2}$/.test(k)) continue;
+    const n = normalizeWeek(w); if (n) out.weeks[k] = n;
+  }
+  return out;
+}
+function load(){
+  try { return normalizeState(JSON.parse(localStorage.getItem(KEY))) || {version:1, weeks:{}}; }
+  catch(e){ return {version:1, weeks:{}}; }
+}
+let state = load();
+let cursor = new Date();               // der ausgewählte Tag
+let weekStart = mondayOf(cursor);      // Montag der Woche von `cursor`
+let view = (() => {
+  try { const v = localStorage.getItem(VIEW_KEY); if (['tag','woche','monat'].includes(v)) return v; } catch(e){}
+  return matchMedia('(max-width: 600px)').matches ? 'tag' : 'woche';
+})();
+let focusDay = null;
+let lastSubject = 'Mathe';
+
+/* Eigene Fächer = alle Fächer in Einträgen, die nicht in der festen Liste stehen */
+function customSubjects(){
+  const set = new Set();
+  for (const w of Object.values(state.weeks)) for (const d of w.days) for (const t of d.tasks)
+    if (!SUBJ_COLOR[t.subject]) set.add(t.subject);
+  return [...set].sort((a,b) => a.localeCompare(b, 'de'));
+}
+
+function getWeek(monday){
+  const k = weekKey(monday);
+  if (!state.weeks[k]) state.weeks[k] = newWeek();
+  return state.weeks[k];
+}
+/* Nur lesen, ohne eine leere Woche anzulegen */
+function peekDay(date){
+  const w = state.weeks[weekKey(mondayOf(date))];
+  const i = dayIdx(date);
+  return w ? w.days[i] : {mode: newWeek().days[i].mode, tasks: []};
+}
+
+let statusTimer;
+/* Kurze Meldung unten; mit `undo` (gespeicherter Stand) gibt es einen „Rückgängig“-Knopf */
+function setStatus(msg, err, undo){
+  const s = $('#status');
+  s.replaceChildren(el('span', {text: msg}));
+  s.className = 'show' + (err ? ' err' : '');
+  clearTimeout(statusTimer);
+  if (undo){
+    s.append(el('button', {text:'Rückgängig', onclick: () => {
+      state = normalizeState(JSON.parse(undo)) || state; save(); render(); setStatus('Rückgängig gemacht ✓');
+    }}));
+  }
+  statusTimer = setTimeout(() => s.className = '', undo ? 8000 : err ? 6000 : 1500);
+}
+const shortText = s => s.length > 30 ? s.slice(0, 28) + '…' : s;
+
+/* Text eines Eintrags direkt ändern */
+function startEdit(div, t){
+  const inp = el('input', {type:'text', class:'edit', value: t.text, maxlength:'300', 'aria-label':'Eintrag ändern'});
+  let finished = false;
+  const finish = keep => {
+    if (finished) return; finished = true;
+    const v = inp.value.trim();
+    if (keep && v && v !== t.text){ t.text = v; commit(); } else render();
+  };
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter'){ e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape') finish(false);
+  });
+  inp.addEventListener('blur', () => finish(true));
+  div.replaceWith(inp); inp.focus(); inp.select();
+}
+function save(){
+  try { localStorage.setItem(KEY, JSON.stringify(state)); setStatus('Gespeichert ✓'); }
+  catch(e){ setStatus('Konnte nicht speichern. Bitte „Sicherung speichern“ benutzen.', true); }
+}
+function commit(){ save(); render(); }
+
+/* Nächster Tag (der nicht „frei“ ist), ggf. in der nächsten Woche */
+function nextSlot(monday, i){
+  let m = monday, j = i + 1;
+  for (let guard = 0; guard < 14; guard++){
+    if (j > 6){ m = addDays(m, 7); j = 0; }
+    if (getWeek(m).days[j].mode !== 'frei') return {m, j};
+    j++;
+  }
+  return {m: addDays(monday, 7), j: 0};
+}
+function moveTask(monday, i, id){
+  const day = getWeek(monday).days[i];
+  const idx = day.tasks.findIndex(t => t.id === id); if (idx < 0) return;
+  const [t] = day.tasks.splice(idx, 1);
+  const {m, j} = nextSlot(monday, i);
+  getWeek(m).days[j].tasks.push(t);
+  const where = +m === +monday ? DAYS[j] : DAYS[j] + ' (nächste Woche)';
+  commit(); setStatus('Verschoben auf ' + where + ' ✓');
+}
+
+/* ---------- Anzeige ---------- */
+function render(){
+  weekStart = mondayOf(cursor);
+  const now = new Date();
+  const curMonday = mondayOf(now);
+  const isCurrent = +curMonday === +weekStart;
+  const todayIdx = isCurrent ? dayIdx(now) : -1;
+  const ci = dayIdx(cursor);
+
+  document.querySelectorAll('.views button').forEach(b => {
+    const on = b.dataset.view === view;
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+  });
+  const unit = {tag:['Voriger Tag','Nächster Tag'], woche:['Vorige Woche','Nächste Woche'], monat:['Voriger Monat','Nächster Monat']}[view];
+  $('#prev').title = unit[0]; $('#prev').setAttribute('aria-label', unit[0]);
+  $('#next').title = unit[1]; $('#next').setAttribute('aria-label', unit[1]);
+
+  const label = $('#weeklabel'), todayBtn = $('#thisweek');
+  const days = $('#days'), month = $('#month'), review = $('#review');
+
+  if (view === 'monat'){
+    label.textContent = cursor.toLocaleDateString('de-DE', {month:'long', year:'numeric'});
+    todayBtn.disabled = sameMonth(cursor, now);
+    renderNext(getWeek(curMonday), dayIdx(now), true);   // „Nächster Schritt“ immer aus der aktuellen Woche
+    const {grid, done} = renderMonth(now);
+    month.replaceChildren(grid);
+    renderDone(done, 'im ' + cursor.toLocaleDateString('de-DE', {month:'long'}));
+    days.hidden = true; month.hidden = false; review.hidden = true;
+  } else {
+    const week = getWeek(weekStart);
+    renderNext(week, todayIdx, isCurrent);
+    days.hidden = false; month.hidden = true;
+    if (view === 'tag'){
+      label.textContent = DAYS[ci] + ', ' + fmt(cursor);
+      todayBtn.disabled = isoDate(cursor) === isoDate(now);
+      days.className = 'days single';
+      days.replaceChildren(renderDay(week.days[ci], ci, todayIdx));
+      renderDone(week.days[ci].tasks.filter(t => t.done && isSchool(t)).length, ci === todayIdx ? 'heute' : 'an diesem Tag');
+      review.hidden = true;
+    } else {
+      label.textContent = `KW ${isoWeek(weekStart).w} · ${fmt(weekStart)} – ${fmt(addDays(weekStart,6))}`;
+      todayBtn.disabled = isCurrent;
+      days.className = 'days';
+      days.replaceChildren(...week.days.map((d,i) => renderDay(d, i, todayIdx)));
+      renderDone(week.days.flatMap(d => d.tasks).filter(t => t.done && isSchool(t)).length, 'in dieser Woche');
+      review.hidden = false;
+      renderReview(week);
+    }
+  }
+
+  if (focusDay != null){
+    const inp = document.querySelector(`.day[data-day="${focusDay}"] input[type=text]`);
+    if (inp) inp.focus();
+    focusDay = null;
+  }
+}
+
+function dayName(i, todayIdx){
+  if (i === todayIdx) return 'heute';
+  if (todayIdx >= 0 && i === todayIdx + 1) return 'morgen';
+  return 'am ' + DAYS[i];
+}
+function metaChips(t){
+  return [
+    el('span', {class:'chip', style:`background:${subjColor(t.subject)}`, text:subjLabel(t.subject)}),
+    t.minutes ? el('span', {text:'⏱ ' + t.minutes + ' Min.'}) : null
+  ];
+}
+
+/* „Dein nächster Schritt“: nur Lernschritte, keine privaten Einträge */
+function renderNext(week, todayIdx, isCurrent){
+  const box = $('#nextbox');
+  let found = null;
+  const start = isCurrent ? todayIdx : 0;
+  for (let i = start; i < 7 && !found; i++){
+    if (week.days[i].mode === 'frei') continue;
+    const t = week.days[i].tasks.find(t => !t.done && isSchool(t));
+    if (t) found = {t, i};
+  }
+  if (!found && isCurrent){            // Offenes von früher in der Woche
+    for (let i = 0; i < todayIdx && !found; i++){
+      const t = week.days[i].tasks.find(t => !t.done && isSchool(t));
+      if (t) found = {t, i, earlier:true};
+    }
+  }
+  const all = week.days.flatMap(d => d.tasks).filter(isSchool);
+  if (found){
+    const {t, i} = found;
+    box.replaceChildren(
+      el('div', {class:'label', text: found.earlier ? 'Noch übrig vom ' + DAYS[i] : 'Dein nächster Schritt · ' + dayName(i, todayIdx)}),
+      el('div', {class:'big', text: t.text}),
+      el('div', {class:'sub'}, ...(t.minutes ? [t.minutes + ' Minuten · '] : []), t.subject),
+      el('button', {text:'Geschafft ✓', onclick: () => { t.done = true; commit(); }})
+    );
+  } else if (all.length){
+    box.replaceChildren(
+      el('div', {class:'label', text:'Dein nächster Schritt'}),
+      el('div', {class:'big', text:'Alles Geplante ist erledigt. Richtig gut!'}),
+      el('div', {class:'sub', text:'Den Rest der Zeit hast du dir verdient.'})
+    );
+  } else {
+    box.replaceChildren(
+      el('div', {class:'label', text:'Dein nächster Schritt'}),
+      el('div', {class:'big', text:'Noch nichts geplant.'}),
+      el('div', {class:'sub', text:'Fang mit einem kleinen Schritt an – zum Beispiel 10 Minuten Vokabeln.'})
+    );
+  }
+}
+
+function renderDone(done, period){
+  $('#donebox').replaceChildren(
+    el('div', {class:'num', text: String(done)}),
+    el('div', {class:'txt', text: done === 0 ? `Schritte geschafft ${period}. Jeder Haken zählt.`
+                                 : done === 1 ? `Schritt geschafft ${period}. Der erste ist der schwerste!`
+                                 : `Schritte geschafft ${period}.`}),
+    el('div', {class:'checks'}, ...Array.from({length: Math.min(done, 31)}, () => el('span', {text:'✓'})))
+  );
+}
+
+function renderDay(day, i, todayIdx){
+  const date = addDays(weekStart, i);
+  const freeDay = day.mode === 'frei';
+  const card = el('div', {class:`day ${day.mode}${i === todayIdx ? ' today' : ''}`, 'data-day': String(i)});
+
+  card.append(el('div', {class:'dayhead'},
+    el('h3', null, DAYS[i], i === todayIdx ? el('span', {class:'todaybadge', text:'heute'}) : null),
+    el('span', {class:'date', text: fmt(date)})
+  ));
+
+  card.append(el('div', {class:'modes', role:'group', 'aria-label':'Art des Tages'},
+    ...MODES.map(([k,label]) => el('button', {
+      class: day.mode === k ? 'on' : '', text: label, 'aria-pressed': String(day.mode === k),
+      onclick: () => { day.mode = k; commit(); }
+    }))
+  ));
+
+  if (freeDay) card.append(el('p', {class:'note', text:'Frei. Kein Schulkram – genieß es. Private Pläne kannst du trotzdem eintragen.'}));
+  if (day.mode === 'aufhol') card.append(el('p', {class:'note', text:'Platz für Liegengebliebenes. Ist nichts offen, ist der Tag einfach frei.'}));
+
+  if (day.tasks.length){
+    card.append(el('ul', {class:'tasks'}, ...day.tasks.map(t => el('li', {class:'task' + (t.done ? ' done' : '') + (isSchool(t) ? '' : ' privat')},
+      el('input', {type:'checkbox', checked: t.done, 'aria-label': 'Erledigt: ' + t.text,
+                   onchange: e => { t.done = e.target.checked; commit(); }}),
+      el('div', {class:'body'},
+        el('div', {class:'text', text:t.text, title:'Antippen zum Ändern', onclick: e => startEdit(e.currentTarget, t)}),
+        el('div', {class:'meta'}, ...metaChips(t))),
+      el('div', {class:'acts'},
+        t.done ? null : el('button', {text:'→', title:'Auf den nächsten Tag schieben', 'aria-label':'Auf den nächsten Tag schieben',
+                                      onclick: () => moveTask(weekStart, i, t.id)}),
+        el('button', {text:'×', title:'Löschen', 'aria-label':'Löschen', onclick: () => {
+          const before = JSON.stringify(state);
+          day.tasks = day.tasks.filter(x => x.id !== t.id);
+          commit();
+          setStatus('„' + shortText(t.text) + '“ gelöscht.', false, before);
+        }})
+      )
+    ))));
+  }
+
+  if (day.tasks.filter(t => !t.done && isSchool(t)).length > 3)
+    card.append(el('p', {class:'hint', text:'Das ist schon ganz schön viel für einen Tag. Vielleicht etwas schieben?'}));
+
+  /* Eingabe: an freien Tagen nur Privates */
+  const text = el('input', {type:'text', placeholder: PH_SCHOOL, maxlength:'300', 'aria-label':'Neuer Eintrag für ' + DAYS[i]});
+  const customs = customSubjects();
+  const subj = el('select', {'aria-label':'Fach oder Privat', hidden: freeDay},
+    el('optgroup', {label:'Schule'},
+      ...SUBJECTS.map(([n]) => el('option', {value:n, text:n})),
+      ...customs.map(n => el('option', {value:n, text:n}))),
+    el('optgroup', {label:'Freizeit'}, el('option', {value:PRIVATE, text:'Privat / Freizeit'})),
+    el('optgroup', {label:'Weiteres'}, el('option', {value:OTHER, text:OTHER})));
+  const mins = el('select', {'aria-label':'Dauer'}, ...MINUTES.map(m => el('option', {value:String(m), text: m ? m + ' Min.' : 'Dauer?'})));
+  subj.value = freeDay ? PRIVATE : lastSubject;
+  if (!subj.value) subj.value = 'Mathe';
+  const updatePlaceholder = () => {
+    text.placeholder = subj.value === PRIVATE ? PH_PRIVATE : subj.value === OTHER ? PH_OTHER : PH_SCHOOL;
+  };
+  updatePlaceholder();
+  subj.addEventListener('change', updatePlaceholder);
+  card.append(el('form', {class:'add', onsubmit: e => {
+    e.preventDefault();
+    const v = text.value.trim(); if (!v) { text.focus(); return; }
+    const s = freeDay ? PRIVATE : subj.value;
+    day.tasks.push({id: uid(), text: v, subject: s, minutes: +mins.value, done: false});
+    if (!freeDay) lastSubject = s;
+    focusDay = i; commit();
+  }}, text, subj, mins, el('button', {type:'submit', text:'+', title:'Hinzufügen', 'aria-label':'Hinzufügen'})));
+
+  return card;
+}
+
+/* Monatsübersicht: Tag antippen → Tagesansicht */
+function renderMonth(now){
+  const y = cursor.getFullYear(), m = cursor.getMonth();
+  const start = mondayOf(new Date(y, m, 1));
+  const end = addDays(mondayOf(new Date(y, m+1, 0)), 6);
+  const todayStr = isoDate(now);
+  const grid = el('div', {class:'month'}, ...SHORT.map(s => el('div', {class:'mhead', text:s})));
+  let done = 0;
+  for (let d = new Date(start); d <= end; d = addDays(d, 1)){
+    const date = new Date(d);
+    const day = peekDay(date);
+    const inMonth = date.getMonth() === m;
+    if (inMonth) done += day.tasks.filter(t => t.done && isSchool(t)).length;
+    grid.append(el('button', {
+      class: `mday ${day.mode}${inMonth ? '' : ' out'}${isoDate(date) === todayStr ? ' today' : ''}`,
+      'aria-label': DAYS[dayIdx(date)] + ', ' + fmt(date) + ': ' + (day.tasks.length ? day.tasks.length + ' Einträge' : 'keine Einträge'),
+      onclick: () => { cursor = date; setView('tag'); }
+    },
+      el('div', {class:'mnum'}, String(date.getDate()),
+        day.mode !== 'lernen' ? el('span', {class:'mmode', text: day.mode === 'frei' ? 'frei' : 'Aufholtag'}) : null),
+      ...day.tasks.map((t, k) => el('div', {class:'mt' + (t.done ? ' done' : ''), hidden: k >= 3 && innerWidth > 640},
+        el('span', {class:'dot', style:'background:' + subjColor(t.subject)}),
+        el('span', {class:'mtx', text: (t.done ? '✓ ' : '') + t.text}))),
+      day.tasks.length > 3 ? el('div', {class:'more', text:'+ ' + (day.tasks.length - 3) + ' weitere'}) : null
+    ));
+  }
+  return {grid, done};
+}
+
+function renderReview(week){
+  document.querySelectorAll('.rgrid textarea').forEach(ta => {
+    if (document.activeElement !== ta) ta.value = week.review[ta.dataset.field] || '';
+  });
+  const open = week.days.flatMap(d => d.tasks).filter(t => !t.done && isSchool(t)).length;
+  const btn = $('#carry');
+  btn.hidden = open === 0;
+  btn.textContent = open === 1 ? '1 offenen Schritt in die nächste Woche mitnehmen'
+                               : open + ' offene Schritte in die nächste Woche mitnehmen';
+}
+
+function setView(v){
+  const now = new Date();
+  if (view === 'monat' && v !== 'monat' && sameMonth(cursor, now) && cursor.getDate() === 1) cursor = now;
+  view = v;
+  try { localStorage.setItem(VIEW_KEY, v); } catch(e){}
+  render();
+}
+
+/* ---------- Ereignisse ---------- */
+let reviewTimer;
+document.querySelectorAll('.rgrid textarea').forEach(ta => ta.addEventListener('input', () => {
+  getWeek(weekStart).review[ta.dataset.field] = ta.value;
+  clearTimeout(reviewTimer); reviewTimer = setTimeout(save, 400);
+}));
+
+$('#carry').addEventListener('click', () => {
+  const week = getWeek(weekStart);
+  const target = nextSlot(addDays(weekStart, 7), -1);
+  let n = 0;
+  week.days.forEach(d => {
+    const open = d.tasks.filter(t => !t.done && isSchool(t));
+    d.tasks = d.tasks.filter(t => !open.includes(t));
+    open.forEach(t => { getWeek(target.m).days[target.j].tasks.push(t); n++; });
+  });
+  commit();
+  setStatus(n + (n === 1 ? ' Schritt' : ' Schritte') + ' auf ' + DAYS[target.j] + ' nächste Woche gelegt ✓');
+});
+
+document.querySelectorAll('.views button').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+function shift(n){
+  if (view === 'tag') cursor = addDays(cursor, n);
+  else if (view === 'woche') cursor = addDays(cursor, 7*n);
+  else cursor = new Date(cursor.getFullYear(), cursor.getMonth() + n, 1);
+  render();
+}
+$('#prev').addEventListener('click', () => shift(-1));
+$('#next').addEventListener('click', () => shift(1));
+$('#thisweek').addEventListener('click', () => { cursor = new Date(); render(); });
+$('#print').addEventListener('click', () => window.print());
+
+$('#export').addEventListener('click', async () => {
+  const name = 'wochenplan-sicherung-' + isoDate(new Date()) + '.json';
+  const json = JSON.stringify(state, null, 2);
+  // iPad/Handy: Teilen-Menü öffnen („In Dateien sichern“), das klappt dort zuverlässiger als ein Download
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare){
+    try {
+      const file = new File([json], name, {type:'application/json'});
+      if (navigator.canShare({files:[file]})){
+        await navigator.share({files:[file], title:'Wochenplan-Sicherung'});
+        setStatus('Sicherung gespeichert ✓');
+        return;
+      }
+    } catch(err){ if (err && err.name === 'AbortError') return; }
+  }
+  const blob = new Blob([json], {type:'application/json'});
+  const a = el('a', {href: URL.createObjectURL(blob), download: name});
+  document.body.append(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  setStatus('Sicherung gespeichert ✓');
+});
+$('#import').addEventListener('click', () => $('#importfile').click());
+$('#importfile').addEventListener('change', e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    let s = null;
+    try { s = normalizeState(JSON.parse(r.result)); } catch(err) {}
+    if (!s){ setStatus('Diese Datei ist keine Wochenplan-Sicherung.', true); return; }
+    const before = JSON.stringify(state);
+    state = s; commit(); setStatus('Sicherung geladen ✓', false, before);
+  };
+  r.readAsText(f);
+});
+
+// Beim Zurückkehren in die App „heute“ aktualisieren (z. B. am nächsten Morgen)
+let lastSeen = isoDate(new Date());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  const today = isoDate(new Date());
+  if (today !== lastSeen && isoDate(cursor) === lastSeen) cursor = new Date();
+  lastSeen = today;
+  render();
+});
+
+render();
+
+// Offline-Fähigkeit, wenn die App über eine Webadresse läuft (nicht beim Öffnen als Datei)
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')){
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+})();
+</script>
+</body>
+</html>
