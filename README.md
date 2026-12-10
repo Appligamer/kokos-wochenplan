@@ -63,6 +63,14 @@ Die App funktioniert wahlweise rein lokal im Browser oder mit **Zero-Knowledge-V
 
 ---
 
+
+## Lizenz
+
+Dieses Projekt steht unter der **PolyForm Noncommercial License 1.0.0** (nur nicht-kommerzielle Nutzung erlaubt) – siehe [LICENSE.md](LICENSE.md) bzw. https://polyformproject.org/licenses/noncommercial/1.0.0.
+
+**Required Notice:** `Copyright (c) 2026 Jacob Glathe`
+
+
 ## Für Admins: Betrieb, Admin-Tool & Wartung
 
 ### Admin-CLI (`wochenplan-admin`)
@@ -79,8 +87,3 @@ wochenplan-admin status                   # Status von wochenplan-api, nginx, ta
 wochenplan-admin logs                     # Letzte Logs des API-Dienstes anzeigen
 ssh -i ~/.ssh/id_wochenplan_vm -p 2222 wochenplan@127.0.0.1
 
-## Lizenz
-
-Dieses Projekt steht unter der **PolyForm Noncommercial License 1.0.0** (nur nicht-kommerzielle Nutzung erlaubt) – siehe [LICENSE.md](LICENSE.md) bzw. https://polyformproject.org/licenses/noncommercial/1.0.0.
-
-**Required Notice:** `Copyright (c) 2026 Jacob Glathe`
