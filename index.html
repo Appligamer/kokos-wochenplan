@@ -162,7 +162,7 @@ footer .btns{display:flex;flex-wrap:wrap;gap:6px}
 <div id="auth-overlay" hidden>
   <div class="auth-card">
     <h2>Mein Wochenplan</h2>
-    <p class="auth-sub">Bitte anmelden oder ein neues Konto erstellen, damit dein Plan auf allen Geräten synchron bleibt.</p>
+    <p class="auth-sub" id="auth-sub">Ende-zu-Ende-verschlüsselt auf deinem Gerät. Melde dich an oder erstelle ein neues Konto.</p>
     <div class="auth-tabs" role="tablist">
       <button type="button" id="tab-login" class="on">Anmelden</button>
       <button type="button" id="tab-register">Neu erstellen</button>
@@ -404,9 +404,9 @@ function startEdit(div, t){
   div.replaceWith(inp); inp.focus(); inp.select();
 }
 function save(){
+  if (window.__wpPushState){ window.__wpPushState(); return; }
   try { localStorage.setItem(KEY, JSON.stringify(state)); setStatus('Gespeichert ✓'); }
   catch(e){ setStatus('Konnte nicht speichern. Bitte „Sicherung speichern“ benutzen.', true); }
-  if (window.__wpPushState) window.__wpPushState();
 }
 function commit(){ save(); render(); }
 
@@ -746,14 +746,191 @@ document.addEventListener('visibilitychange', () => {
   render();
 });
 
-/* ---------- Login & Multi-Device-Sync ---------- */
+/* ---------- Zero-Knowledge E2EE, Login & Multi-Device-Sync ---------- */
 const USER_KEY = 'wochenplan-user';
+const ENC_KEY_STORE = 'wochenplan-ek';
+const ENC_DATA_STORE = 'wochenplan-e2e-cache';
+const utf8Enc = new TextEncoder();
+const utf8Dec = new TextDecoder();
+
 let currentUser = null;
+let encKeyBytes = null;
 let serverVersion = 0;
 let pushInFlight = false;
 let pendingPush = false;
 let syncTimer = null;
 let authMode = 'login';
+
+function bytesToHex(b){
+  let s = '';
+  for (let i = 0; i < b.length; i++) s += b[i].toString(16).padStart(2, '0');
+  return s;
+}
+function hexToBytes(h){
+  if (!h || h.length % 2 !== 0) return null;
+  const b = new Uint8Array(h.length / 2);
+  for (let i = 0; i < b.length; i++) b[i] = parseInt(h.substr(i * 2, 2), 16);
+  return b;
+}
+
+/* Pure-JS SHA-256 + HMAC-SHA256 + PBKDF2 + ChaCha20 (funktioniert auf HTTP und HTTPS identisch) */
+function sha256(bytes){
+  const K = [
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+  ];
+  const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  const l = bytes.length;
+  const padLen = ((l + 8) >> 6 << 6) + 64;
+  const buf = new Uint8Array(padLen);
+  buf.set(bytes);
+  buf[l] = 0x80;
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(padLen - 8, Math.floor((l * 8) / 0x100000000), false);
+  dv.setUint32(padLen - 4, (l * 8) >>> 0, false);
+  const W = new Uint32Array(64);
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let off = 0; off < padLen; off += 64){
+    for (let i = 0; i < 16; i++) W[i] = dv.getUint32(off + i * 4, false);
+    for (let i = 16; i < 64; i++){
+      const s0 = rotr(W[i-15],7) ^ rotr(W[i-15],18) ^ (W[i-15] >>> 3);
+      const s1 = rotr(W[i-2],17) ^ rotr(W[i-2],19) ^ (W[i-2] >>> 10);
+      W[i] = (W[i-16] + s0 + W[i-7] + s1) >>> 0;
+    }
+    let [a,b,c,d,e,f,g,h] = H;
+    for (let i = 0; i < 64; i++){
+      const S1 = rotr(e,6) ^ rotr(e,11) ^ rotr(e,25);
+      const ch = (e & f) ^ ((~e) & g);
+      const t1 = (h + S1 + ch + K[i] + W[i]) >>> 0;
+      const S0 = rotr(a,2) ^ rotr(a,13) ^ rotr(a,22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0;
+      d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    H[0]=(H[0]+a)>>>0; H[1]=(H[1]+b)>>>0; H[2]=(H[2]+c)>>>0; H[3]=(H[3]+d)>>>0;
+    H[4]=(H[4]+e)>>>0; H[5]=(H[5]+f)>>>0; H[6]=(H[6]+g)>>>0; H[7]=(H[7]+h)>>>0;
+  }
+  const out = new Uint8Array(32);
+  const odv = new DataView(out.buffer);
+  for (let i = 0; i < 8; i++) odv.setUint32(i * 4, H[i], false);
+  return out;
+}
+
+function hmacSha256(key, msg){
+  const k = key.length > 64 ? sha256(key) : key;
+  const ipad = new Uint8Array(64 + msg.length);
+  const opad = new Uint8Array(64 + 32);
+  for (let i = 0; i < 64; i++){
+    const b = i < k.length ? k[i] : 0;
+    ipad[i] = b ^ 0x36;
+    opad[i] = b ^ 0x5c;
+  }
+  ipad.set(msg, 64);
+  opad.set(sha256(ipad), 64);
+  return sha256(opad);
+}
+
+function pbkdf2Sha256(passBytes, saltBytes, iter, dkLen){
+  const blocks = Math.ceil(dkLen / 32);
+  const out = new Uint8Array(blocks * 32);
+  for (let b = 1; b <= blocks; b++){
+    const sb = new Uint8Array(saltBytes.length + 4);
+    sb.set(saltBytes);
+    sb[saltBytes.length] = (b >>> 24) & 0xff;
+    sb[saltBytes.length + 1] = (b >>> 16) & 0xff;
+    sb[saltBytes.length + 2] = (b >>> 8) & 0xff;
+    sb[saltBytes.length + 3] = b & 0xff;
+    let u = hmacSha256(passBytes, sb);
+    const t = new Uint8Array(u);
+    for (let i = 1; i < iter; i++){
+      u = hmacSha256(passBytes, u);
+      for (let j = 0; j < 32; j++) t[j] ^= u[j];
+    }
+    out.set(t, (b - 1) * 32);
+  }
+  return out.slice(0, dkLen);
+}
+
+function chacha20Xor(key, nonce, counter, data){
+  const rotl = (v, n) => ((v << n) | (v >>> (32 - n))) >>> 0;
+  function qr(s, a, b, c, d){
+    s[a] = (s[a] + s[b]) >>> 0; s[d] = rotl(s[d] ^ s[a], 16);
+    s[c] = (s[c] + s[d]) >>> 0; s[b] = rotl(s[b] ^ s[c], 12);
+    s[a] = (s[a] + s[b]) >>> 0; s[d] = rotl(s[d] ^ s[a], 8);
+    s[c] = (s[c] + s[d]) >>> 0; s[b] = rotl(s[b] ^ s[c], 7);
+  }
+  const kdv = new DataView(key.buffer, key.byteOffset, 32);
+  const ndv = new DataView(nonce.buffer, nonce.byteOffset, 12);
+  const st = new Uint32Array(16), wk = new Uint32Array(16), ks = new Uint8Array(64);
+  const ksdv = new DataView(ks.buffer);
+  const out = new Uint8Array(data.length);
+  for (let off = 0, blk = counter; off < data.length; off += 64, blk++){
+    st[0]=0x61707865; st[1]=0x3320646e; st[2]=0x79622d32; st[3]=0x6b206574;
+    for (let i = 0; i < 8; i++) st[4 + i] = kdv.getUint32(i * 4, true);
+    st[12] = blk >>> 0;
+    for (let i = 0; i < 3; i++) st[13 + i] = ndv.getUint32(i * 4, true);
+    wk.set(st);
+    for (let i = 0; i < 10; i++){
+      qr(wk,0,4,8,12); qr(wk,1,5,9,13); qr(wk,2,6,10,14); qr(wk,3,7,11,15);
+      qr(wk,0,5,10,15); qr(wk,1,6,11,12); qr(wk,2,7,8,13); qr(wk,3,4,9,14);
+    }
+    for (let i = 0; i < 16; i++) ksdv.setUint32(i * 4, (wk[i] + st[i]) >>> 0, true);
+    const lim = Math.min(64, data.length - off);
+    for (let i = 0; i < lim; i++) out[off + i] = data[off + i] ^ ks[i];
+  }
+  return out;
+}
+
+function deriveUserKeys(password, saltHex){
+  const master = pbkdf2Sha256(utf8Enc.encode(password), hexToBytes(saltHex), 25000, 64);
+  return {
+    encKey: master.slice(0, 32),
+    authVerifier: bytesToHex(master.slice(32, 64))
+  };
+}
+
+function e2eEncrypt(encKey, obj){
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const cipherKey = hmacSha256(encKey, utf8Enc.encode('chacha20-key'));
+  const macKey = hmacSha256(encKey, utf8Enc.encode('hmac-key'));
+  const cipher = chacha20Xor(cipherKey, nonce, 1, utf8Enc.encode(JSON.stringify(obj)));
+  const prefix = utf8Enc.encode('e2e-v1:');
+  const tagIn = new Uint8Array(prefix.length + nonce.length + cipher.length);
+  tagIn.set(prefix, 0);
+  tagIn.set(nonce, prefix.length);
+  tagIn.set(cipher, prefix.length + nonce.length);
+  const mac = hmacSha256(macKey, tagIn);
+  return 'e2e-v1.' + bytesToHex(nonce) + '.' + bytesToHex(cipher) + '.' + bytesToHex(mac);
+}
+
+function e2eDecrypt(encKey, token){
+  const parts = String(token || '').split('.');
+  if (parts.length !== 4 || parts[0] !== 'e2e-v1') throw new Error('Formatfehler');
+  const nonce = hexToBytes(parts[1]);
+  const cipher = hexToBytes(parts[2]);
+  const mac = hexToBytes(parts[3]);
+  if (!nonce || !cipher || !mac || nonce.length !== 12 || mac.length !== 32) throw new Error('Ungültige Länge');
+  const cipherKey = hmacSha256(encKey, utf8Enc.encode('chacha20-key'));
+  const macKey = hmacSha256(encKey, utf8Enc.encode('hmac-key'));
+  const prefix = utf8Enc.encode('e2e-v1:');
+  const tagIn = new Uint8Array(prefix.length + nonce.length + cipher.length);
+  tagIn.set(prefix, 0);
+  tagIn.set(nonce, prefix.length);
+  tagIn.set(cipher, prefix.length + nonce.length);
+  const expected = hmacSha256(macKey, tagIn);
+  let diff = 0;
+  for (let i = 0; i < 32; i++) diff |= mac[i] ^ expected[i];
+  if (diff !== 0) throw new Error('Schlüssel passt nicht');
+  const plain = chacha20Xor(cipherKey, nonce, 1, cipher);
+  return JSON.parse(utf8Dec.decode(plain));
+}
 
 function isEditingNow(){
   const a = document.activeElement;
@@ -769,69 +946,108 @@ async function apiJson(url, opts){
 }
 
 window.__wpPushState = function(){
-  if (!currentUser) return;
+  if (!currentUser || !encKeyBytes) return;
+  let cipherStr;
+  try {
+    cipherStr = e2eEncrypt(encKeyBytes, state);
+    localStorage.setItem(ENC_DATA_STORE, cipherStr);
+    localStorage.removeItem(KEY);
+    setStatus('Verschlüsselt gespeichert ✓');
+  } catch(e){
+    setStatus('Konnte nicht verschlüsseln. Bitte „Sicherung speichern“ benutzen.', true);
+    return;
+  }
   if (pushInFlight){ pendingPush = true; return; }
   pushInFlight = true;
   (async () => {
     try {
       do {
         pendingPush = false;
+        const latestCipher = localStorage.getItem(ENC_DATA_STORE) || cipherStr;
         const res = await apiJson('/api/data', {
           method: 'POST',
           headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({data: state, base_version: serverVersion})
+          body: JSON.stringify({ciphertext: latestCipher})
         });
         if (res.status === 401){ showAuthScreen(); break; }
         if (res.ok && typeof res.data.version === 'number') serverVersion = res.data.version;
       } while (pendingPush && currentUser);
     } catch(e){
-      setStatus('Offline gespeichert (Sync folgt bei Verbindung).');
+      setStatus('Lokal verschlüsselt gespeichert (Sync folgt bei Verbindung).');
     } finally {
       pushInFlight = false;
     }
   })();
 };
 
-function showAuthScreen(){
+function showAuthScreen(hintMsg){
   currentUser = null;
+  encKeyBytes = null;
   if (syncTimer){ clearInterval(syncTimer); syncTimer = null; }
   document.querySelector('.wrap').hidden = true;
   $('#logout-btn').hidden = true;
   $('#auth-overlay').hidden = false;
-  $('#auth-err').hidden = true;
+  const err = $('#auth-err');
+  if (hintMsg){ err.textContent = hintMsg; err.hidden = false; }
+  else err.hidden = true;
 }
 
-function enterApp(username, version, serverData){
-  currentUser = username;
-  serverVersion = Number(version || 0);
+function enterApp(payload){
+  currentUser = payload.username;
+  serverVersion = Number(payload.version || 0);
   const prevUser = (() => { try { return localStorage.getItem(USER_KEY); } catch(e){ return null; } })();
-  const hasServerWeeks = serverData && serverData.weeks && Object.keys(serverData.weeks).length > 0;
-  if (hasServerWeeks){
-    state = normalizeState(serverData) || {version:1, weeks:{}};
-    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e){}
-  } else if (!prevUser || prevUser === username){
-    if (Object.keys(state.weeks || {}).length > 0) window.__wpPushState();
+  let needUpload = false;
+
+  if (payload.encrypted && payload.ciphertext){
+    try {
+      const dec = e2eDecrypt(encKeyBytes, payload.ciphertext);
+      state = normalizeState(dec) || {version:1, weeks:{}};
+    } catch(e){
+      showAuthScreen('Lokaler Entschlüsselungs-Schlüssel ungültig. Bitte Passwort erneut eingeben.');
+      return;
+    }
+  } else if (!payload.encrypted && payload.data && payload.data.weeks && Object.keys(payload.data.weeks).length > 0){
+    state = normalizeState(payload.data) || {version:1, weeks:{}};
+    needUpload = true;
+  } else if (!prevUser || prevUser === currentUser){
+    if (Object.keys(state.weeks || {}).length > 0) needUpload = true;
+    else {
+      const cached = (() => { try { return localStorage.getItem(ENC_DATA_STORE); } catch(e){ return null; } })();
+      if (cached){
+        try { state = normalizeState(e2eDecrypt(encKeyBytes, cached)) || {version:1, weeks:{}}; } catch(e){}
+      }
+    }
   } else {
     state = {version:1, weeks:{}};
-    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e){}
   }
-  try { localStorage.setItem(USER_KEY, username); } catch(e){}
+
+  try {
+    localStorage.setItem(USER_KEY, currentUser);
+    localStorage.setItem(ENC_KEY_STORE, bytesToHex(encKeyBytes));
+    localStorage.setItem(ENC_DATA_STORE, e2eEncrypt(encKeyBytes, state));
+    localStorage.removeItem(KEY);
+  } catch(e){}
+
+  if (needUpload) window.__wpPushState();
+
   $('#auth-overlay').hidden = true;
   document.querySelector('.wrap').hidden = false;
   const lb = $('#logout-btn');
   lb.hidden = false;
-  lb.textContent = 'Abmelden (' + username + ')';
+  lb.textContent = 'Abmelden (' + currentUser + ')';
   render();
+
   if (syncTimer) clearInterval(syncTimer);
   syncTimer = setInterval(async () => {
-    if (!currentUser || document.hidden || pushInFlight || pendingPush || isEditingNow()) return;
+    if (!currentUser || !encKeyBytes || document.hidden || pushInFlight || pendingPush || isEditingNow()) return;
     try {
       const res = await apiJson('/api/sync?version=' + serverVersion);
       if (res.status === 401){ showAuthScreen(); return; }
-      if (res.ok && res.data.changed && !isEditingNow()){
+      if (res.ok && res.data.changed && res.data.encrypted && res.data.ciphertext && !isEditingNow()){
+        const dec = e2eDecrypt(encKeyBytes, res.data.ciphertext);
         serverVersion = Number(res.data.version || serverVersion);
-        state = normalizeState(res.data.data) || {version:1, weeks:{}};
-        try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e){}
+        state = normalizeState(dec) || {version:1, weeks:{}};
+        try { localStorage.setItem(ENC_DATA_STORE, res.data.ciphertext); } catch(e){}
         render();
       }
     } catch(e){}
@@ -853,31 +1069,71 @@ $('#auth-form').addEventListener('submit', async e => {
   e.preventDefault();
   const errBox = $('#auth-err');
   errBox.hidden = true;
-  const username = $('#auth-user').value.trim();
+  const btn = $('#auth-submit');
+  const username = $('#auth-user').value.trim().toLowerCase();
   const password = $('#auth-pass').value;
-  const endpoint = authMode === 'login' ? '/api/login' : '/api/register';
+  btn.disabled = true;
   try {
-    const res = await apiJson(endpoint, {
-      method: 'POST',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({username, password})
-    });
-    if (!res.ok || !res.data.authenticated){
-      errBox.textContent = res.data.error || 'Anmeldung fehlgeschlagen.';
-      errBox.hidden = false;
-      return;
+    if (authMode === 'register'){
+      const kdfSalt = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+      const keys = deriveUserKeys(password, kdfSalt);
+      const res = await apiJson('/api/register', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({username, kdf_salt: kdfSalt, auth_verifier: keys.authVerifier})
+      });
+      if (!res.ok || !res.data.authenticated){
+        errBox.textContent = res.data.error || 'Registrierung fehlgeschlagen.';
+        errBox.hidden = false;
+        return;
+      }
+      encKeyBytes = keys.encKey;
+      $('#auth-pass').value = '';
+      enterApp(res.data);
+    } else {
+      const kdfRes = await apiJson('/api/kdf?username=' + encodeURIComponent(username));
+      let body;
+      if (kdfRes.ok && !kdfRes.data.legacy && kdfRes.data.kdf_salt){
+        const keys = deriveUserKeys(password, kdfRes.data.kdf_salt);
+        encKeyBytes = keys.encKey;
+        body = {username, auth_verifier: keys.authVerifier};
+      } else {
+        const newSalt = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+        const keys = deriveUserKeys(password, newSalt);
+        encKeyBytes = keys.encKey;
+        body = {username, legacy_password: password, kdf_salt: newSalt, auth_verifier: keys.authVerifier};
+      }
+      const res = await apiJson('/api/login', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify(body)
+      });
+      if (!res.ok || !res.data.authenticated){
+        encKeyBytes = null;
+        errBox.textContent = res.data.error || 'Anmeldung fehlgeschlagen.';
+        errBox.hidden = false;
+        return;
+      }
+      $('#auth-pass').value = '';
+      enterApp(res.data);
     }
-    $('#auth-pass').value = '';
-    enterApp(res.data.username, res.data.version, res.data.data);
   } catch(err){
+    encKeyBytes = null;
     errBox.textContent = 'Server in der VM nicht erreichbar.';
     errBox.hidden = false;
+  } finally {
+    btn.disabled = false;
   }
 });
 
 $('#logout-btn').addEventListener('click', async () => {
   try { await apiJson('/api/logout', {method:'POST'}); } catch(e){}
-  try { localStorage.removeItem(KEY); localStorage.removeItem(USER_KEY); } catch(e){}
+  try {
+    localStorage.removeItem(KEY);
+    localStorage.removeItem(USER_KEY);
+    localStorage.removeItem(ENC_KEY_STORE);
+    localStorage.removeItem(ENC_DATA_STORE);
+  } catch(e){}
   state = {version:1, weeks:{}};
   showAuthScreen();
 });
@@ -886,7 +1142,15 @@ $('#logout-btn').addEventListener('click', async () => {
   try {
     const res = await apiJson('/api/session');
     if (res.ok && res.data.authenticated){
-      enterApp(res.data.username, res.data.version, res.data.data);
+      const storedHex = (() => { try { return localStorage.getItem(ENC_KEY_STORE); } catch(e){ return null; } })();
+      const keyBytes = storedHex ? hexToBytes(storedHex) : null;
+      if (keyBytes && keyBytes.length === 32){
+        encKeyBytes = keyBytes;
+        enterApp(res.data);
+      } else {
+        $('#auth-user').value = res.data.username || '';
+        showAuthScreen('Gerät erkannt (' + res.data.username + '). Bitte Passwort einmalig zum Entschlüsseln eingeben.');
+      }
     } else {
       showAuthScreen();
     }
