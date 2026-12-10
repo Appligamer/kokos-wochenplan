@@ -71,6 +71,9 @@ Dieses Projekt steht unter der **PolyForm Noncommercial License 1.0.0** (nur nic
 **Required Notice:** `Copyright (c) 2026 Jacob Glathe`
 
 
+---
+
+
 ## Für Admins: Betrieb, Admin-Tool & Wartung
 
 ### Admin-CLI (`wochenplan-admin`)
