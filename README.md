@@ -78,3 +78,9 @@ wochenplan-admin delete <benutzer>        # Konto + verschlüsselten Plan vollst
 wochenplan-admin status                   # Status von wochenplan-api, nginx, tailscaled & RAM
 wochenplan-admin logs                     # Letzte Logs des API-Dienstes anzeigen
 ssh -i ~/.ssh/id_wochenplan_vm -p 2222 wochenplan@127.0.0.1
+
+## Lizenz
+
+Dieses Projekt steht unter der **PolyForm Noncommercial License 1.0.0** (nur nicht-kommerzielle Nutzung erlaubt) – siehe [LICENSE.md](LICENSE.md) bzw. https://polyformproject.org/licenses/noncommercial/1.0.0.
+
+**Required Notice:** `Copyright (c) 2026 Jacob Glathe`
