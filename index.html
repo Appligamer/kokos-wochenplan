@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- Sperrt Netzwerkverbindungen: Die Seite kann nichts ins Internet schicken und lädt nur ihre eigenen
      App-Dateien (Icon, Manifest, Service Worker) vom selben Server. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; form-action 'none'">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -142,10 +142,40 @@ footer .btns{display:flex;flex-wrap:wrap;gap:6px}
   .day,.mday,section.review{break-inside:avoid;box-shadow:none!important}
   textarea{border:1px solid #ccc;min-height:60px}
 }
+
+/* Login-Overlay (verändert die App selbst nicht) */
+#auth-overlay{min-height:100vh;display:grid;place-items:center;padding:20px}
+.auth-card{width:100%;max-width:400px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:24px;box-shadow:0 4px 20px rgba(0,0,0,.06)}
+.auth-card h2{margin:0 0 4px;font-size:1.4rem}
+.auth-card .auth-sub{margin:0 0 16px;color:var(--muted);font-size:.92rem}
+.auth-tabs{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:14px}
+.auth-tabs button{flex:1;border:none;border-radius:0;padding:8px;background:#fff;font-weight:600;color:var(--muted)}
+.auth-tabs button.on{background:var(--ink);color:#fff}
+.auth-form{display:flex;flex-direction:column;gap:10px}
+.auth-form label{font-size:.86rem;font-weight:600;display:flex;flex-direction:column;gap:4px}
+.auth-form input{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff}
+.auth-form button[type=submit]{margin-top:4px;background:var(--accent);border-color:var(--accent);color:#fff;font-weight:650;padding:9px 14px}
+.auth-err{color:#b42318;background:#fef3f2;border:1px solid #fecdca;border-radius:8px;padding:7px 10px;font-size:.86rem}
 </style>
 </head>
 <body>
-<div class="wrap">
+<div id="auth-overlay" hidden>
+  <div class="auth-card">
+    <h2>Mein Wochenplan</h2>
+    <p class="auth-sub">Bitte anmelden oder ein neues Konto erstellen, damit dein Plan auf allen Geräten synchron bleibt.</p>
+    <div class="auth-tabs" role="tablist">
+      <button type="button" id="tab-login" class="on">Anmelden</button>
+      <button type="button" id="tab-register">Neu erstellen</button>
+    </div>
+    <form class="auth-form" id="auth-form">
+      <label>Benutzername<input type="text" id="auth-user" autocomplete="username" minlength="2" maxlength="32" required></label>
+      <label>Passwort<input type="password" id="auth-pass" autocomplete="current-password" minlength="4" required></label>
+      <div class="auth-err" id="auth-err" hidden></div>
+      <button type="submit" id="auth-submit">Anmelden</button>
+    </form>
+  </div>
+</div>
+<div class="wrap" hidden>
   <header class="top">
     <h1>Mein Wochenplan</h1>
     <div class="nav">
@@ -206,6 +236,7 @@ footer .btns{display:flex;flex-wrap:wrap;gap:6px}
       <button id="export">Sicherung speichern</button>
       <button id="import">Sicherung laden</button>
       <button id="print">Drucken</button>
+      <button id="logout-btn" type="button" hidden>Abmelden</button>
       <input type="file" id="importfile" accept=".json,application/json" hidden>
     </div>
   </footer>
@@ -375,6 +406,7 @@ function startEdit(div, t){
 function save(){
   try { localStorage.setItem(KEY, JSON.stringify(state)); setStatus('Gespeichert ✓'); }
   catch(e){ setStatus('Konnte nicht speichern. Bitte „Sicherung speichern“ benutzen.', true); }
+  if (window.__wpPushState) window.__wpPushState();
 }
 function commit(){ save(); render(); }
 
@@ -714,7 +746,154 @@ document.addEventListener('visibilitychange', () => {
   render();
 });
 
-render();
+/* ---------- Login & Multi-Device-Sync ---------- */
+const USER_KEY = 'wochenplan-user';
+let currentUser = null;
+let serverVersion = 0;
+let pushInFlight = false;
+let pendingPush = false;
+let syncTimer = null;
+let authMode = 'login';
+
+function isEditingNow(){
+  const a = document.activeElement;
+  const wrap = document.querySelector('.wrap');
+  return !!(a && wrap && wrap.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT'));
+}
+
+async function apiJson(url, opts){
+  const r = await fetch(url, Object.assign({credentials:'same-origin'}, opts || {}));
+  let data = {};
+  try { data = await r.json(); } catch(e){}
+  return {ok: r.ok, status: r.status, data};
+}
+
+window.__wpPushState = function(){
+  if (!currentUser) return;
+  if (pushInFlight){ pendingPush = true; return; }
+  pushInFlight = true;
+  (async () => {
+    try {
+      do {
+        pendingPush = false;
+        const res = await apiJson('/api/data', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({data: state, base_version: serverVersion})
+        });
+        if (res.status === 401){ showAuthScreen(); break; }
+        if (res.ok && typeof res.data.version === 'number') serverVersion = res.data.version;
+      } while (pendingPush && currentUser);
+    } catch(e){
+      setStatus('Offline gespeichert (Sync folgt bei Verbindung).');
+    } finally {
+      pushInFlight = false;
+    }
+  })();
+};
+
+function showAuthScreen(){
+  currentUser = null;
+  if (syncTimer){ clearInterval(syncTimer); syncTimer = null; }
+  document.querySelector('.wrap').hidden = true;
+  $('#logout-btn').hidden = true;
+  $('#auth-overlay').hidden = false;
+  $('#auth-err').hidden = true;
+}
+
+function enterApp(username, version, serverData){
+  currentUser = username;
+  serverVersion = Number(version || 0);
+  const prevUser = (() => { try { return localStorage.getItem(USER_KEY); } catch(e){ return null; } })();
+  const hasServerWeeks = serverData && serverData.weeks && Object.keys(serverData.weeks).length > 0;
+  if (hasServerWeeks){
+    state = normalizeState(serverData) || {version:1, weeks:{}};
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e){}
+  } else if (!prevUser || prevUser === username){
+    if (Object.keys(state.weeks || {}).length > 0) window.__wpPushState();
+  } else {
+    state = {version:1, weeks:{}};
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e){}
+  }
+  try { localStorage.setItem(USER_KEY, username); } catch(e){}
+  $('#auth-overlay').hidden = true;
+  document.querySelector('.wrap').hidden = false;
+  const lb = $('#logout-btn');
+  lb.hidden = false;
+  lb.textContent = 'Abmelden (' + username + ')';
+  render();
+  if (syncTimer) clearInterval(syncTimer);
+  syncTimer = setInterval(async () => {
+    if (!currentUser || document.hidden || pushInFlight || pendingPush || isEditingNow()) return;
+    try {
+      const res = await apiJson('/api/sync?version=' + serverVersion);
+      if (res.status === 401){ showAuthScreen(); return; }
+      if (res.ok && res.data.changed && !isEditingNow()){
+        serverVersion = Number(res.data.version || serverVersion);
+        state = normalizeState(res.data.data) || {version:1, weeks:{}};
+        try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e){}
+        render();
+      }
+    } catch(e){}
+  }, 3000);
+}
+
+function setAuthMode(mode){
+  authMode = mode;
+  $('#tab-login').classList.toggle('on', mode === 'login');
+  $('#tab-register').classList.toggle('on', mode === 'register');
+  $('#auth-submit').textContent = mode === 'login' ? 'Anmelden' : 'Konto erstellen';
+  $('#auth-pass').autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+  $('#auth-err').hidden = true;
+}
+$('#tab-login').addEventListener('click', () => setAuthMode('login'));
+$('#tab-register').addEventListener('click', () => setAuthMode('register'));
+
+$('#auth-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const errBox = $('#auth-err');
+  errBox.hidden = true;
+  const username = $('#auth-user').value.trim();
+  const password = $('#auth-pass').value;
+  const endpoint = authMode === 'login' ? '/api/login' : '/api/register';
+  try {
+    const res = await apiJson(endpoint, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({username, password})
+    });
+    if (!res.ok || !res.data.authenticated){
+      errBox.textContent = res.data.error || 'Anmeldung fehlgeschlagen.';
+      errBox.hidden = false;
+      return;
+    }
+    $('#auth-pass').value = '';
+    enterApp(res.data.username, res.data.version, res.data.data);
+  } catch(err){
+    errBox.textContent = 'Server in der VM nicht erreichbar.';
+    errBox.hidden = false;
+  }
+});
+
+$('#logout-btn').addEventListener('click', async () => {
+  try { await apiJson('/api/logout', {method:'POST'}); } catch(e){}
+  try { localStorage.removeItem(KEY); localStorage.removeItem(USER_KEY); } catch(e){}
+  state = {version:1, weeks:{}};
+  showAuthScreen();
+});
+
+(async function bootAuthAndSync(){
+  try {
+    const res = await apiJson('/api/session');
+    if (res.ok && res.data.authenticated){
+      enterApp(res.data.username, res.data.version, res.data.data);
+    } else {
+      showAuthScreen();
+    }
+  } catch(e){
+    showAuthScreen();
+  }
+})();
 
 // Offline-Fähigkeit, wenn die App über eine Webadresse läuft (nicht beim Öffnen als Datei)
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')){
