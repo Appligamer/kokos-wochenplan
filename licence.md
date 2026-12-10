@@ -1,7 +1,6 @@
 ### 2. `LICENSE.md`
 
-```markdown
-# MIT License
+ MIT License
 
 Copyright (c) 2026 Appligamer
 
