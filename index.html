@@ -160,6 +160,24 @@ footer .btns{display:flex;flex-wrap:wrap;gap:6px}
 .pw-wrap input{width:100%;padding-right:40px}
 .pw-eye{position:absolute;right:6px;background:transparent;border:none;padding:4px 6px;min-width:30px;min-height:30px;display:grid;place-items:center;color:var(--muted);border-radius:8px}
 .pw-eye:hover{color:var(--ink);background:rgba(0,0,0,.04)}
+
+/* Admin-Panel (nur sichtbar nach Login als Admin) */
+#admin-overlay{position:fixed;inset:0;background:rgba(20,24,22,.45);z-index:50;overflow:auto;padding:20px}
+.adm-box{max-width:980px;margin:10px auto;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:0 8px 30px rgba(0,0,0,.18)}
+.adm-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:14px}
+.adm-head h2{margin:0;font-size:1.3rem}
+.adm-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.adm-tabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.adm-tbl{width:100%;border-collapse:collapse;font-size:.86rem;margin-bottom:12px}
+.adm-tbl th,.adm-tbl td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left;vertical-align:top}
+.adm-pre{background:#181b1f;color:#e5e7eb;padding:12px;border-radius:10px;font-size:.78rem;overflow:auto;max-height:320px;white-space:pre-wrap;margin:6px 0}
+.adm-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:10px}
+.adm-row label{font-size:.86rem;font-weight:600;display:flex;flex-direction:column;gap:4px}
+.adm-row input,.adm-code{border:1px solid var(--line);border-radius:9px;padding:7px 9px;background:#fff;width:100%}
+.adm-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.8rem;min-height:280px}
+.adm-btn-acc{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:650}
+.adm-btn-del{color:#b42318;border-color:#fecdca}
+#site-notice-bar{background:var(--accent-soft);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:14px;font-size:.93rem}
 </style>
 </head>
 <body>
@@ -197,6 +215,7 @@ footer .btns{display:flex;flex-wrap:wrap;gap:6px}
     </div>
   </header>
 
+  <div id="site-notice-bar" hidden></div>
   <details class="tips">
     <summary>So klappt's am besten</summary>
     <ul>
@@ -240,12 +259,65 @@ footer .btns{display:flex;flex-wrap:wrap;gap:6px}
       <button id="export">Sicherung speichern</button>
       <button id="import">Sicherung laden</button>
       <button id="print">Drucken</button>
+      <button id="admin-btn" type="button" hidden>Admin-Bereich</button>
       <button id="logout-btn" type="button" hidden>Abmelden</button>
       <input type="file" id="importfile" accept=".json,application/json" hidden>
     </div>
   </footer>
 </div>
 <div id="status" role="status" aria-live="polite"></div>
+<div id="admin-overlay" hidden>
+  <div class="adm-box">
+    <div class="adm-head">
+      <h2>Admin-Konsole</h2>
+      <button type="button" id="adm-close">Zurück zum Wochenplan</button>
+    </div>
+    <div class="adm-tabs">
+      <button type="button" class="on" data-admtab="users">Nutzer &amp; Admins</button>
+      <button type="button" data-admtab="logs">Logs &amp; System</button>
+      <button type="button" data-admtab="site">Webseite anpassen</button>
+      <button type="button" data-admtab="code">Quellcode-Editor</button>
+    </div>
+    <div id="adm-msg" class="auth-err" hidden></div>
+    <div id="adm-pane-users">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px">
+        <input type="text" id="adm-new-pw" placeholder="Optionales Admin-Passwort (leer = automatisch)" style="flex:1;min-width:220px;border:1px solid var(--line);border-radius:9px;padding:6px 10px">
+        <button type="button" id="adm-create-admin" class="adm-btn-acc">+ Neuen Admin erstellen (admin1, admin2…)</button>
+        <button type="button" id="adm-refresh">Aktualisieren</button>
+      </div>
+      <div id="adm-new-creds" class="hint" hidden style="margin-bottom:10px"></div>
+      <div style="overflow:auto"><table class="adm-tbl"><thead><tr><th>Benutzer</th><th>Rolle</th><th>IPs</th><th>Sessions</th><th>Plan-Ver.</th><th>E2EE</th><th>Aktion</th></tr></thead><tbody id="adm-users-body"></tbody></table></div>
+    </div>
+    <div id="adm-pane-logs" hidden>
+      <strong>Dienste &amp; Ressourcen</strong>
+      <pre class="adm-pre" id="adm-sys-out"></pre>
+      <strong>Audit-Log (Login, Registrierung, Admin-Aktionen)</strong>
+      <pre class="adm-pre" id="adm-audit-out"></pre>
+      <strong>API-Log (systemd journalctl)</strong>
+      <pre class="adm-pre" id="adm-journal-out"></pre>
+    </div>
+    <div id="adm-pane-site" hidden>
+      <p class="note" style="margin-bottom:10px">Live-Änderungen gelten sofort für alle Besucher ohne Neubau der Seite.</p>
+      <div class="adm-row">
+        <label>Seitentitel (leer = Standard)<input type="text" id="cfg-title" maxlength="80"></label>
+        <label>Akzentfarbe (z. B. #2f6f5e)<input type="text" id="cfg-accent" maxlength="20"></label>
+        <label>Hintergrundfarbe (z. B. #f6f4ef)<input type="text" id="cfg-bg" maxlength="20"></label>
+      </div>
+      <label style="font-size:.86rem;font-weight:600;display:block;margin-bottom:8px">Hinweis-Banner oben auf der Seite (leer = ausgeblendet)<input type="text" id="cfg-notice" maxlength="300" style="width:100%;border:1px solid var(--line);border-radius:9px;padding:7px 9px;margin-top:4px"></label>
+      <label style="font-size:.86rem;font-weight:600;display:block;margin-bottom:10px">Zusätzliches CSS<textarea id="cfg-css" class="adm-code" style="min-height:110px;margin-top:4px"></textarea></label>
+      <button type="button" id="cfg-save" class="adm-btn-acc">Live-Einstellungen speichern</button>
+    </div>
+    <div id="adm-pane-code" hidden>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px">
+        <select id="adm-file-sel" style="border:1px solid var(--line);border-radius:9px;padding:6px 10px"><option value="index.html">index.html</option><option value="sw.js">sw.js</option><option value="manifest.webmanifest">manifest.webmanifest</option><option value="README.md">README.md</option></select>
+        <button type="button" id="adm-file-load">Datei laden</button>
+        <button type="button" id="adm-file-save">Nur auf VM speichern</button>
+        <button type="button" id="adm-file-push" class="adm-btn-acc">Speichern &amp; auf GitHub/Netlify pushen</button>
+      </div>
+      <textarea id="adm-file-content" class="adm-code"></textarea>
+    </div>
+  </div>
+</div>
 
 <script>
 (function(){
@@ -758,6 +830,7 @@ const utf8Enc = new TextEncoder();
 const utf8Dec = new TextDecoder();
 
 let currentUser = null;
+let currentRole = 'user';
 let encKeyBytes = null;
 let serverVersion = 0;
 let pushInFlight = false;
@@ -990,6 +1063,8 @@ function showAuthScreen(hintMsg){
   if (syncTimer){ clearInterval(syncTimer); syncTimer = null; }
   document.querySelector('.wrap').hidden = true;
   $('#logout-btn').hidden = true;
+  $('#admin-btn').hidden = true;
+  $('#admin-overlay').hidden = true;
   $('#auth-overlay').hidden = false;
   const err = $('#auth-err');
   if (hintMsg){ err.textContent = hintMsg; err.hidden = false; }
@@ -998,6 +1073,7 @@ function showAuthScreen(hintMsg){
 
 function enterApp(payload){
   currentUser = payload.username;
+  currentRole = payload.role || 'user';
   serverVersion = Number(payload.version || 0);
   const prevUser = (() => { try { return localStorage.getItem(USER_KEY); } catch(e){ return null; } })();
   let needUpload = false;
@@ -1039,6 +1115,7 @@ function enterApp(payload){
   const lb = $('#logout-btn');
   lb.hidden = false;
   lb.textContent = 'Abmelden (' + currentUser + ')';
+  $('#admin-btn').hidden = (currentRole !== 'admin');
   render();
 
   if (syncTimer) clearInterval(syncTimer);
@@ -1086,7 +1163,7 @@ $('#auth-form').addEventListener('submit', async e => {
   const errBox = $('#auth-err');
   errBox.hidden = true;
   const btn = $('#auth-submit');
-  const username = $('#auth-user').value.trim().toLowerCase();
+  const username = $('#auth-user').value.trim().toLowerCase().replace(/\s+/g, '');
   const password = $('#auth-pass').value;
   btn.disabled = true;
   try {
@@ -1153,6 +1230,128 @@ $('#logout-btn').addEventListener('click', async () => {
   state = {version:1, weeks:{}};
   showAuthScreen();
 });
+
+function applySiteConfig(cfg){
+  if (!cfg || typeof cfg !== 'object') return;
+  if (cfg.title){ const h = $('header.top h1'); if (h) h.textContent = cfg.title; document.title = cfg.title; }
+  const nb = $('#site-notice-bar');
+  if (nb){ nb.textContent = cfg.notice || ''; nb.hidden = !cfg.notice; }
+  if (cfg.accent) document.documentElement.style.setProperty('--accent', cfg.accent);
+  if (cfg.bg) document.documentElement.style.setProperty('--bg', cfg.bg);
+  let st = $('#admin-custom-css-tag');
+  if (!st){ st = document.createElement('style'); st.id = 'admin-custom-css-tag'; document.head.append(st); }
+  st.textContent = cfg.custom_css || '';
+}
+
+function setAdmMsg(txt, isErr){
+  const box = $('#adm-msg');
+  if (!txt){ box.hidden = true; return; }
+  box.textContent = txt;
+  box.style.background = isErr ? '#fef3f2' : '#e3f0ea';
+  box.style.color = isErr ? '#b42318' : '#2f6f5e';
+  box.style.borderColor = isErr ? '#fecdca' : '#b7decb';
+  box.hidden = false;
+}
+
+async function loadAdminOverview(){
+  setAdmMsg('');
+  const res = await apiJson('/api/admin/overview');
+  if (!res.ok){ setAdmMsg(res.data.error || 'Fehler beim Laden', true); return; }
+  const tb = $('#adm-users-body');
+  tb.replaceChildren(...(res.data.users || []).map(u => el('tr', null,
+    el('td', {text: u.username}),
+    el('td', {text: u.role}),
+    el('td', {text: (u.ips || []).join(', ') || '-'}),
+    el('td', {text: String(u.sessions || 0)}),
+    el('td', {text: String(u.plan_version || 0)}),
+    el('td', {text: u.encrypted ? 'E2EE ✓' : 'Nein'}),
+    el('td', null,
+      el('button', {type:'button', text:'Kick', onclick: async () => {
+        await apiJson('/api/admin/kick', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({username: u.username})});
+        loadAdminOverview();
+      }}),
+      ' ',
+      u.username === currentUser ? null : el('button', {type:'button', class:'adm-btn-del', text:'Löschen', onclick: async () => {
+        if (!confirm('Konto ' + u.username + ' wirklich löschen?')) return;
+        await apiJson('/api/admin/delete', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({username: u.username})});
+        loadAdminOverview();
+      }})
+    )
+  )));
+  const s = res.data.sys || {};
+  const svcs = s.services ? Object.entries(s.services).map(([k,v]) => k + ': ' + v).join(' | ') : '';
+  $('#adm-sys-out').textContent = [svcs, s.free || '', s.df || ''].filter(Boolean).join('\n\n');
+  $('#adm-audit-out').textContent = res.data.logs || '(noch keine Einträge)';
+  $('#adm-journal-out').textContent = s.journal || '(keine Logs)';
+  const c = res.data.site_config || {};
+  $('#cfg-title').value = c.title || '';
+  $('#cfg-notice').value = c.notice || '';
+  $('#cfg-accent').value = c.accent || '';
+  $('#cfg-bg').value = c.bg || '';
+  $('#cfg-css').value = c.custom_css || '';
+}
+
+$('#admin-btn').addEventListener('click', () => {
+  $('#admin-overlay').hidden = false;
+  loadAdminOverview();
+});
+$('#adm-close').addEventListener('click', () => { $('#admin-overlay').hidden = true; });
+$('#adm-refresh').addEventListener('click', loadAdminOverview);
+
+document.querySelectorAll('[data-admtab]').forEach(btn => btn.addEventListener('click', () => {
+  const tab = btn.dataset.admtab;
+  document.querySelectorAll('[data-admtab]').forEach(b => b.classList.toggle('on', b === btn));
+  ['users','logs','site','code'].forEach(t => { $('#adm-pane-' + t).hidden = (t !== tab); });
+  if (tab === 'code' && !$('#adm-file-content').value) $('#adm-file-load').click();
+}));
+
+$('#adm-create-admin').addEventListener('click', async () => {
+  const pw = $('#adm-new-pw').value.trim();
+  const res = await apiJson('/api/admin/create-admin', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({password: pw})});
+  if (!res.ok){ setAdmMsg(res.data.error || 'Fehler', true); return; }
+  $('#adm-new-pw').value = '';
+  const box = $('#adm-new-creds');
+  box.textContent = 'Neuer Admin erstellt -> Benutzername: ' + res.data.username + ' | Passwort: ' + res.data.password;
+  box.hidden = false;
+  loadAdminOverview();
+});
+
+$('#cfg-save').addEventListener('click', async () => {
+  const payload = {
+    title: $('#cfg-title').value,
+    notice: $('#cfg-notice').value,
+    accent: $('#cfg-accent').value,
+    bg: $('#cfg-bg').value,
+    custom_css: $('#cfg-css').value
+  };
+  const res = await apiJson('/api/admin/site-config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
+  if (!res.ok){ setAdmMsg(res.data.error || 'Speichern fehlgeschlagen', true); return; }
+  applySiteConfig(res.data.site_config);
+  setAdmMsg('Live-Einstellungen gespeichert ✓', false);
+});
+
+$('#adm-file-load').addEventListener('click', async () => {
+  const name = $('#adm-file-sel').value;
+  const res = await apiJson('/api/admin/file?name=' + encodeURIComponent(name));
+  if (!res.ok){ setAdmMsg(res.data.error || 'Laden fehlgeschlagen', true); return; }
+  $('#adm-file-content').value = res.data.content || '';
+  setAdmMsg('Datei ' + name + ' geladen.', false);
+});
+
+async function saveAdminFile(push){
+  const name = $('#adm-file-sel').value;
+  const content = $('#adm-file-content').value;
+  if (push && !confirm('Datei ' + name + ' wirklich speichern und zu GitHub/Netlify pushen?')) return;
+  const res = await apiJson('/api/admin/file', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name, content, push})});
+  if (!res.ok){ setAdmMsg(res.data.error || 'Speichern fehlgeschlagen', true); return; }
+  setAdmMsg(res.data.message || 'Gespeichert ✓', false);
+}
+$('#adm-file-save').addEventListener('click', () => saveAdminFile(false));
+$('#adm-file-push').addEventListener('click', () => saveAdminFile(true));
+
+(async function loadLiveSiteCfg(){
+  try { const r = await apiJson('/api/site-config'); if (r.ok) applySiteConfig(r.data); } catch(e){}
+})();
 
 (async function bootAuthAndSync(){
   try {
